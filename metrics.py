@@ -14,7 +14,7 @@ def rolling_mean(values, window):
 def adaptation_time(expected, oracle, event_round, window, fraction, hold):
     ratio = rolling_mean(expected, window) / rolling_mean(oracle, window)
     first = event_round - 1 + window - 1
-    # Every rolling window must be entirely after the event.
+
     for start in range(first, len(expected) - hold + 1):
         if np.all(ratio[start:start + hold] >= fraction - 1e-12):
             return start - event_round + 1
