@@ -52,3 +52,8 @@ reproduction commands and the meaning of the result fields.
 The simulator and policies used for these outputs come from commit
 `15bb3c8e6fcec5ce3335c8a3122c2e40bb15c9ad`. The sweep uses the same seeds
 at each parameter setting, so the comparisons describe the tested grid.
+
+The report builder also writes six vector PDFs to `figure_panels/` in the
+chosen output directory. Upload these files beside the report's LaTeX source:
+`regret_stationary.pdf`, `regret_gradual.pdf`, `regret_abrupt.pdf`,
+`regret_viral.pdf`, `abrupt_oracle_gap.pdf`, and `viral_trend_share.pdf`.
