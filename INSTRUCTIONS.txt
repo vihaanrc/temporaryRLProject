@@ -16,4 +16,7 @@ Results:
   trend recommendation rates, and runtime.
 - results/summary.csv: Contains averages and standard deviations across seeds,
   adaptation success rates, and average adaptation times among successful runs.
-- results/figure_1.png: Shows the figures that we included in the final report.
+- results/figure_1.png: Six-panel summary of regret, reward gap, and trend recommendations.
+- results/engagement_abrupt.pdf and results/engagement_viral.pdf: Vector panels
+  for Figure 2 (Section 6.3). They show the trailing 100-round expected
+  engagement at d = 16, with bands of one standard error across the 30 seeds.

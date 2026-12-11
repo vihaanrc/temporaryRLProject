@@ -8,7 +8,7 @@ import numpy as np
 
 from algorithms import StandardLinUCB, SlidingWindowLinUCB, DiscountedLinUCB, EpsilonGreedy
 from metrics import summarize, aggregate, rolling_mean
-from plot_results import POLICIES, plot_results
+from plot_results import ENGAGEMENT_PANELS, POLICIES, plot_engagement, plot_results
 from simulation import Settings, Simulation, SCENARIOS
 
 
@@ -82,6 +82,7 @@ def main():
         curves[panel] = {}
         for name in POLICIES:
             curves[panel][name] = []
+    engagement = {scenario: {name: [] for name in POLICIES} for scenario in ENGAGEMENT_PANELS}
 
     rows = []
     writer = None
@@ -100,6 +101,9 @@ def main():
                         rows.append(row)
                         if dimension == 16 and name in POLICIES:
                             curves[scenario][name].append(data["cumulative_regret"])
+                            if scenario in engagement:
+                                rolling_engagement = rolling_mean(data["expected_rewards"], ROLLING_WINDOW)
+                                engagement[scenario][name].append(rolling_engagement)
                             if scenario == "abrupt":
                                 gap = data["oracle_rewards"] - data["expected_rewards"]
                                 curves["gap"][name].append(rolling_mean(gap, ROLLING_WINDOW))
@@ -118,7 +122,9 @@ def main():
         writer.writeheader()
         writer.writerows(summary)
 
-    plot_results(curves, Settings(dimension=16), OUTPUT_DIR / "figure_1.png")
+    plot_settings = Settings(dimension=16)
+    plot_results(curves, plot_settings, OUTPUT_DIR / "figure_1.png")
+    plot_engagement(engagement, plot_settings, OUTPUT_DIR)
 
 
 if __name__ == "__main__":
