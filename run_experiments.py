@@ -1,4 +1,5 @@
-import argparse
+# Runs the full experiment and saves results
+
 import csv
 from pathlib import Path
 from time import perf_counter
@@ -6,7 +7,8 @@ from time import perf_counter
 import numpy as np
 
 from algorithms import StandardLinUCB, SlidingWindowLinUCB, DiscountedLinUCB, EpsilonGreedy
-from metrics import summarize, aggregate
+from metrics import summarize, aggregate, rolling_mean
+from plot_results import POLICIES, plot_results
 from simulation import Settings, Simulation, SCENARIOS
 
 
@@ -15,6 +17,9 @@ ALPHA = 1.0
 EPSILON = 0.1
 WINDOWS = [200, 500, 1000]
 GAMMAS = [0.99, 0.995, 0.999]
+DIMENSIONS = [16, 32]
+SEEDS = range(30)
+OUTPUT_DIR = Path("results")
 ROLLING_WINDOW = 100
 TARGET_FRACTION = 0.9
 HOLD_ROUNDS = 100
@@ -23,29 +28,30 @@ TREND_WINDOW = 1000
 
 def make_algorithms(dimension, seed, windows, gammas):
     streams = np.random.SeedSequence([seed, dimension]).spawn(2 + len(windows) + len(gammas))
-    rngs = iter(np.random.default_rng(stream) for stream in streams)
-    algorithms = [("linucb", StandardLinUCB(dimension, lambda_reg=LAMBDA, alpha=ALPHA, rng=next(rngs)))]
+    rngs = [np.random.default_rng(stream) for stream in streams]
+    model = StandardLinUCB(dimension, rngs[0], lambda_reg=LAMBDA, alpha=ALPHA)
+    algorithms = [("linucb", model)]
+    index = 1
     for window in windows:
-        algorithms.append((f"sw_linucb_w{window}", SlidingWindowLinUCB(
-            dimension, window_size=window, lambda_reg=LAMBDA, alpha=ALPHA, rng=next(rngs))))
+        model = SlidingWindowLinUCB(dimension, window, rngs[index], lambda_reg=LAMBDA, alpha=ALPHA)
+        algorithms.append((f"sw_linucb_w{window}", model))
+        index += 1
     for gamma in gammas:
-        algorithms.append((f"d_linucb_gamma{gamma}", DiscountedLinUCB(
-            dimension, gamma=gamma, lambda_reg=LAMBDA, alpha=ALPHA, rng=next(rngs))))
-    algorithms.append(("epsilon_greedy", EpsilonGreedy(
-        dimension, epsilon=EPSILON, lambda_reg=LAMBDA, rng=next(rngs))))
+        model = DiscountedLinUCB(dimension, gamma, rngs[index], lambda_reg=LAMBDA, alpha=ALPHA)
+        algorithms.append((f"d_linucb_gamma{gamma}", model))
+        index += 1
+    model = EpsilonGreedy(dimension, rngs[index], epsilon=EPSILON, lambda_reg=LAMBDA)
+    algorithms.append(("epsilon_greedy", model))
     return algorithms
 
 
 def run_trial(simulation, algorithm):
     horizon = simulation.settings.horizon
     data = {
-        "rounds": np.arange(1, horizon + 1),
         "rewards": np.empty(horizon, dtype=np.uint8),
         "expected_rewards": np.empty(horizon),
         "oracle_rewards": np.empty(horizon),
-        "selected_track_ids": np.empty(horizon, dtype=int),
         "trend_flags": np.empty(horizon, dtype=bool),
-        "trend_weight": simulation.beta,
         "selection_seconds": np.empty(horizon),
         "update_seconds": np.empty(horizon),
     }
@@ -63,51 +69,42 @@ def run_trial(simulation, algorithm):
         data["rewards"][t] = reward
         data["expected_rewards"][t] = expected[choice]
         data["oracle_rewards"][t] = expected.max()
-        data["selected_track_ids"][t] = track
         data["trend_flags"][t] = simulation.cluster_ids[track] == simulation.trend_cluster_id
     data["cumulative_regret"] = np.cumsum(data["oracle_rewards"] - data["expected_rewards"])
     return data
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--quick", action="store_true")
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--seeds", type=int, nargs="+")
-    parser.add_argument("--dimensions", type=int, nargs="+", choices=[16, 32])
-    parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=list(SCENARIOS))
-    args = parser.parse_args()
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True) # create results folder if not there
 
-    seeds = args.seeds if args.seeds is not None else ([0] if args.quick else range(30))
-    dimensions = args.dimensions if args.dimensions is not None else ([16] if args.quick else [16, 32])
-    windows = [200] if args.quick else WINDOWS
-    gammas = [0.995] if args.quick else GAMMAS
-    window = 30 if args.quick else ROLLING_WINDOW
-    hold = 20 if args.quick else HOLD_ROUNDS
-    trend_window = 200 if args.quick else TREND_WINDOW
-    args.output.mkdir(parents=True, exist_ok=False)
-    (args.output / "trajectories").mkdir()
+    curves = {}
+    for panel in (*SCENARIOS, "gap", "share"):
+        curves[panel] = {}
+        for name in POLICIES:
+            curves[panel][name] = []
 
     rows = []
     writer = None
-    with (args.output / "runs.csv").open("w", newline="") as stream:
-        for dimension in dimensions:
-            if args.quick:
-                settings = Settings(dimension=dimension, horizon=1200, shift_round=400,
-                                    trend_onset=400, trend_rise=20, trend_plateau=100, trend_decay=40)
-            else:
-                settings = Settings(dimension=dimension)
-            for seed in seeds:
-                for scenario in args.scenarios:
+    with (OUTPUT_DIR / "runs.csv").open("w", newline="") as stream:
+        for dimension in DIMENSIONS:
+            settings = Settings(dimension=dimension)
+            for seed in SEEDS:
+                for scenario in SCENARIOS:
                     simulation = Simulation(settings, scenario, seed)
-                    for name, algorithm in make_algorithms(dimension, seed, windows, gammas):
+                    for name, algorithm in make_algorithms(dimension, seed, WINDOWS, GAMMAS):
                         data = run_trial(simulation, algorithm)
                         row = {"scenario": scenario, "dimension": dimension, "seed": seed, "algorithm": name,
-                               "variation_budget": simulation.variation_budget}
-                        row.update(summarize(data, scenario, settings, window, TARGET_FRACTION, hold, trend_window))
+                               "variation_budget": simulation.variation_budget()}
+                        row.update(summarize(data, scenario, settings, ROLLING_WINDOW,
+                                             TARGET_FRACTION, HOLD_ROUNDS, TREND_WINDOW))
                         rows.append(row)
-                        filename = f"{scenario}_d{dimension}_seed{seed}_{name}.npz"
-                        np.savez_compressed(args.output / "trajectories" / filename, **data)
+                        if dimension == 16 and name in POLICIES:
+                            curves[scenario][name].append(data["cumulative_regret"])
+                            if scenario == "abrupt":
+                                gap = data["oracle_rewards"] - data["expected_rewards"]
+                                curves["gap"][name].append(rolling_mean(gap, ROLLING_WINDOW))
+                            elif scenario == "viral":
+                                curves["share"][name].append(rolling_mean(data["trend_flags"], ROLLING_WINDOW))
                         if writer is None:
                             writer = csv.DictWriter(stream, fieldnames=list(row))
                             writer.writeheader()
@@ -116,10 +113,12 @@ def main():
                         print(f"{scenario}, d={dimension}, seed={seed}, {name}: regret={row['cumulative_dynamic_regret']:.2f}")
 
     summary = aggregate(rows)
-    with (args.output / "summary.csv").open("w", newline="") as stream:
+    with (OUTPUT_DIR / "summary.csv").open("w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(summary[0]))
         writer.writeheader()
         writer.writerows(summary)
+
+    plot_results(curves, Settings(dimension=16), OUTPUT_DIR / "figure_1.png")
 
 
 if __name__ == "__main__":

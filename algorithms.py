@@ -1,29 +1,31 @@
+# Implements the four recommendation algorithms and their updates after each reward.
+
 from collections import deque
 
 import numpy as np
 
 
 def _argmax(scores, rng):
+    # Randomly break ties for the highest score to avoids always picking the first (which is what numpy's argmax does)
     ties = np.flatnonzero(scores == scores.max())
     return int(rng.choice(ties))
 
 
 class StandardLinUCB:
-    def __init__(self, dimension, *, lambda_reg=1.0, alpha=1.0, rng=None):
+    def __init__(self, dimension, rng, lambda_reg=1.0, alpha=1.0):
         self.dimension = dimension
         self.lambda_reg = lambda_reg
         self.alpha = alpha
-        self.rng = np.random.default_rng() if rng is None else rng
+        self.rng = rng
         self.I = np.eye(dimension)
         self.A = lambda_reg * self.I
         self.b = np.zeros(dimension)
 
-    @property
     def theta(self):
         return np.linalg.solve(self.A, self.b)
 
     def predicted_rewards(self, X):
-        return X @ self.theta
+        return X @ self.theta()
 
     def scores(self, X):
         projected = X @ np.linalg.inv(self.A)
@@ -39,9 +41,7 @@ class StandardLinUCB:
 
 
 class SlidingWindowLinUCB(StandardLinUCB):
-    def __init__(
-        self, dimension, *, window_size, lambda_reg=1.0, alpha=1.0, rng=None
-    ):
+    def __init__(self, dimension, window_size, rng, lambda_reg=1.0, alpha=1.0):
         super().__init__(dimension, lambda_reg=lambda_reg, alpha=alpha, rng=rng)
         self.window_size = window_size
         self.history = deque()
@@ -56,7 +56,7 @@ class SlidingWindowLinUCB(StandardLinUCB):
 
 
 class DiscountedLinUCB(StandardLinUCB):
-    def __init__(self, dimension, *, gamma, lambda_reg=1.0, alpha=1.0, rng=None):
+    def __init__(self, dimension, gamma, rng, lambda_reg=1.0, alpha=1.0):
         super().__init__(dimension, lambda_reg=lambda_reg, alpha=alpha, rng=rng)
         self.gamma = gamma
         self.C = lambda_reg * self.I
@@ -70,7 +70,7 @@ class DiscountedLinUCB(StandardLinUCB):
         outer = np.outer(x, x)
         self.A = self.gamma * self.A + outer + (1 - self.gamma) * self.lambda_reg * self.I
         self.b = self.gamma * self.b + reward * x
-        # C tracks squared observation weights in the exploration bonus.
+
         self.C = (
             self.gamma**2 * self.C
             + outer
@@ -79,7 +79,7 @@ class DiscountedLinUCB(StandardLinUCB):
 
 
 class EpsilonGreedy(StandardLinUCB):
-    def __init__(self, dimension, *, epsilon=0.1, lambda_reg=1.0, rng=None):
+    def __init__(self, dimension, rng, epsilon=0.1, lambda_reg=1.0):
         super().__init__(dimension, lambda_reg=lambda_reg, alpha=0.0, rng=rng)
         self.epsilon = epsilon
 

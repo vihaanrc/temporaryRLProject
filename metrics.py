@@ -1,10 +1,12 @@
+# Calculates relevant metrics
+
 import numpy as np
 
 
 def rolling_mean(values, window):
     result = np.full(len(values), np.nan)
     if len(values) >= window:
-        totals = np.r_[0, np.cumsum(values)]
+        totals = np.concatenate(([0], np.cumsum(values)))
         result[window - 1:] = (totals[window:] - totals[:-window]) / window
     return result
 
@@ -63,7 +65,9 @@ def aggregate(rows):
     groups = {}
     for row in rows:
         key = (row["scenario"], row["dimension"], row["algorithm"])
-        groups.setdefault(key, []).append(row)
+        if key not in groups:
+            groups[key] = []
+        groups[key].append(row)
     summaries = []
     for (scenario, dimension, algorithm), group in sorted(groups.items()):
         summary = {
@@ -72,16 +76,28 @@ def aggregate(rows):
         }
         for metric in ("cumulative_dynamic_regret", "mean_observed_reward",
                        "mean_expected_reward", "mean_step_ms"):
-            values = [row[metric] for row in group]
+            values = []
+            for row in group:
+                values.append(row[metric])
             summary[f"{metric}_mean"] = float(np.mean(values))
             summary[f"{metric}_std"] = float(np.std(values, ddof=1)) if len(values) > 1 else None
         for event in ("reaction", "recovery"):
-            applicable = [row for row in group if row[f"{event}_reached"] is not None]
-            times = [row[f"{event}_time"] for row in applicable if row[f"{event}_reached"]]
-            summary[f"{event}_reached_fraction"] = len(times) / len(applicable) if applicable else None
+            n_runs = 0
+            times = []
+            for row in group:
+                reached = row[f"{event}_reached"]
+                if reached is not None:
+                    n_runs += 1
+                    if reached:
+                        times.append(row[f"{event}_time"])
+            summary[f"{event}_reached_fraction"] = len(times) / n_runs if n_runs else None
             summary[f"{event}_time_if_reached"] = float(np.mean(times)) if times else None
         for period in ("before", "during", "after", "late_after"):
-            values = [row[f"trend_rate_{period}"] for row in group if row[f"trend_rate_{period}"] is not None]
+            values = []
+            for row in group:
+                value = row[f"trend_rate_{period}"]
+                if value is not None:
+                    values.append(value)
             summary[f"trend_rate_{period}"] = float(np.mean(values)) if values else None
         summaries.append(summary)
     return summaries

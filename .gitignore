@@ -1,8 +1,5 @@
 __pycache__/
 .venv/
 results/*
-!results/paper/
-results/paper/*
-!results/paper/runs.csv
-!results/paper/summary.csv
-!results/paper/figure_1.png
+!results/runs.csv
+!results/summary.csv
