@@ -40,3 +40,15 @@ Run the numerical checks:
 ```bash
 python3 -m unittest -v test_bandits.py
 ```
+
+## Final report results
+
+The checked-in files under `results/paper/` contain the per-trial results,
+the across-seed summary, and the figure used in the final report. They cover
+the 30-seed sweep for all four scenarios, both dimensions, and all eight
+policy configurations. See [INSTRUCTIONS.txt](INSTRUCTIONS.txt) for the full
+reproduction commands and the meaning of the result fields.
+
+The simulator and policies used for these outputs come from commit
+`15bb3c8e6fcec5ce3335c8a3122c2e40bb15c9ad`. The sweep uses the same seeds
+at each parameter setting, so the comparisons describe the tested grid.
