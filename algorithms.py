@@ -71,11 +71,7 @@ class DiscountedLinUCB(StandardLinUCB):
         self.A = self.gamma * self.A + outer + (1 - self.gamma) * self.lambda_reg * self.I
         self.b = self.gamma * self.b + reward * x
 
-        self.C = (
-            self.gamma**2 * self.C
-            + outer
-            + (1 - self.gamma**2) * self.lambda_reg * self.I
-        )
+        self.C = (self.gamma**2 * self.C + outer + (1 - self.gamma**2) * self.lambda_reg * self.I)
 
 
 class EpsilonGreedy(StandardLinUCB):
