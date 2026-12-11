@@ -9,6 +9,7 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.ticker import PercentFormatter, StrMethodFormatter
 import numpy as np
 
 from metrics import aggregate, rolling_mean
@@ -16,16 +17,18 @@ from run_experiments import GAMMAS, WINDOWS
 from simulation import SCENARIOS, Settings
 
 PLOT_POLICIES = {
-    "linucb": "Standard",
-    "sw_linucb_w1000": "Window 1,000",
-    "d_linucb_gamma0.999": "Discount 0.999",
-    "epsilon_greedy": "ε-greedy",
+    "linucb": ("Standard", "#333333", "-"),
+    "sw_linucb_w1000": ("Window 1,000", "#13658a", "--"),
+    "d_linucb_gamma0.999": ("Discount 0.999", "#ab4929", "-."),
+    "epsilon_greedy": ("ε-greedy", "#6e4d85", ":"),
 }
-SCENARIO_TITLES = {
-    "stationary": "Stationary",
-    "gradual": "Gradual drift",
-    "abrupt": "Abrupt shift",
-    "viral": "Viral pulse",
+PANELS = {
+    "stationary": ("Stationary", "regret_stationary"),
+    "gradual": ("Gradual drift", "regret_gradual"),
+    "abrupt": ("Abrupt shift", "regret_abrupt"),
+    "viral": ("Viral pulse", "regret_viral"),
+    "gap": ("Abrupt shift: oracle gap", "abrupt_oracle_gap"),
+    "share": ("Viral pulse: trend-track share", "viral_trend_share"),
 }
 
 
@@ -69,44 +72,82 @@ def write_csv(path, rows):
             writer.writerow({k: f"{v:.10g}" if isinstance(v, float) else v for k, v in row.items()})
 
 
-def plot_results(trajectories, destination):
+def collect_plot_data(trajectories, rounds):
     series = defaultdict(list)
     for scenario, policy, seed in product(SCENARIOS, PLOT_POLICIES, range(30)):
         with np.load(trajectories[(16, seed, scenario, policy)]) as trial:
-            series[scenario, policy].append(trial["cumulative_regret"])
+            if not np.array_equal(trial["rounds"], rounds):
+                raise ValueError(f"Unexpected rounds for {scenario}, {policy}, seed {seed}")
+            series[scenario, policy].append(trial["cumulative_regret"][24::25])
             if scenario == "abrupt":
                 gap = trial["oracle_rewards"] - trial["expected_rewards"]
-                series["gap", policy].append(rolling_mean(gap, 100))
+                series["gap", policy].append(rolling_mean(gap, 100)[4249:7500:10])
             elif scenario == "viral":
-                series["share", policy].append(rolling_mean(trial["trend_flags"], 100))
+                series["share", policy].append(rolling_mean(trial["trend_flags"], 100)[4249:7500:10])
 
+    statistics = {}
+    for key, observations in series.items():
+        data = np.stack(observations)
+        statistics[key] = data.mean(axis=0), data.std(axis=0, ddof=1) / np.sqrt(len(data))
+    return statistics
+
+
+def draw_panel(axis, panel, series, settings, rounds, regret_upper):
+    event_panel = panel not in SCENARIOS
+    axis.set_title(PANELS[panel][0])
+    if panel in ("abrupt", "viral", "gap", "share"):
+        axis.axvline(settings.shift_round, linestyle=":", color="0.45", linewidth=0.8)
+    if panel in ("viral", "share"):
+        axis.axvspan(settings.trend_onset, settings.trend_end_round,
+                     color="0.55", alpha=0.13, linewidth=0)
+    x = rounds[4249:7500:10] if event_panel else rounds[24::25]
+    for policy, (label, color, style) in PLOT_POLICIES.items():
+        mean, se = series[panel, policy]
+        axis.plot(x, mean, label=label, color=color, linestyle=style, linewidth=1.25)
+        axis.fill_between(x, mean - se, mean + se, color=color, alpha=0.14, linewidth=0)
+
+    if event_panel:
+        axis.set(xlim=(4250, 7500), xlabel="Round", xticks=(4500, 5500, 6500, 7500))
+        axis.set_ylim(bottom=0)
+    else:
+        axis.set(xlim=(0, settings.horizon), ylim=(0, regret_upper),
+                 xticks=(0, 2500, 5000, 7500, 10_000))
+    axis.set_ylabel({"gap": "Expected reward gap", "share": "Track share"}.get(panel, "Cumulative regret"))
+    if panel == "share":
+        axis.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+    axis.xaxis.set_major_formatter(StrMethodFormatter("{x:,.0f}"))
+    axis.grid(axis="y", linewidth=0.5, alpha=0.24)
+
+
+def plot_results(trajectories, destination):
     settings = Settings(dimension=16)
-    fig, axes = plt.subplots(3, 2, figsize=(8.5, 6.8))
-    titles = {**SCENARIO_TITLES, "gap": "Abrupt shift · oracle gap", "share": "Viral pulse · trend-track share"}
     rounds = np.arange(1, settings.horizon + 1)
-    for panel, axis in zip(titles, axes.flat):
-        event_panel = panel in ("gap", "share")
-        axis.set_title(titles[panel])
-        if panel in ("abrupt", "viral", "gap", "share"):
-            axis.axvline(settings.shift_round, linestyle=":", color="0.4")
-        if panel in ("viral", "share"):
-            axis.axvspan(settings.trend_onset, settings.trend_end_round, color="0.8", alpha=0.3)
-        shown = (rounds >= 4250) & (rounds <= 7500) if event_panel else rounds >= 1
-        for policy, label in PLOT_POLICIES.items():
-            data = np.asarray(series[panel, policy])[:, shown]
-            mean = data.mean(axis=0)
-            se = data.std(axis=0, ddof=1) / np.sqrt(len(data))
-            line, = axis.plot(rounds[shown], mean, label=label)
-            axis.fill_between(rounds[shown], mean - se, mean + se, color=line.get_color(), alpha=0.12)
-        axis.set_ylabel({"gap": "Expected reward gap", "share": "Track share"}.get(panel, "Cumulative regret"))
-        axis.grid(axis="y", alpha=0.2)
-        if event_panel:
-            axis.set_xlabel("Round")
-    handles, labels = axes[0, 0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc="lower center", ncol=4, frameon=False)
-    fig.tight_layout(rect=(0, 0.06, 1, 1))
-    fig.savefig(destination, dpi=180)
-    plt.close(fig)
+    series = collect_plot_data(trajectories, rounds)
+    regret_upper = max((mean + se).max() for (panel, _), (mean, se) in series.items()
+                       if panel in SCENARIOS) * 1.03
+    panel_dir = destination.parent / "figure_panels"
+    panel_dir.mkdir(exist_ok=True)
+    style = {
+        "font.family": "serif",
+        "font.serif": ["Times New Roman", "Liberation Serif", "Nimbus Roman", "DejaVu Serif"],
+        "font.size": 10.5, "axes.titlesize": 11, "axes.labelsize": 10.5,
+        "axes.spines.top": False, "axes.spines.right": False, "pdf.fonttype": 42,
+    }
+    with plt.rc_context(style):
+        fig, axes = plt.subplots(3, 2, figsize=(6.5, 5.55))
+        for axis, (panel, (_, filename)) in zip(axes.flat, PANELS.items()):
+            draw_panel(axis, panel, series, settings, rounds, regret_upper)
+            individual, single_axis = plt.subplots(figsize=(3.23, 1.77))
+            draw_panel(single_axis, panel, series, settings, rounds, regret_upper)
+            individual.subplots_adjust(left=0.20, right=0.94, bottom=0.25, top=0.83)
+            individual.savefig(panel_dir / f"{filename}.pdf")
+            plt.close(individual)
+        handles, labels = axes[0, 0].get_legend_handles_labels()
+        fig.legend(handles, labels, loc="lower center", ncol=4, frameon=False,
+                   handlelength=2.1, columnspacing=1.15)
+        fig.tight_layout(pad=0.85, rect=(0, 0.055, 1, 1))
+        fig.savefig(destination, dpi=300)
+        plt.close(fig)
 
 
 def main():
